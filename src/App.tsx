@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, Plus, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { emptyWorkLedgerData, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type OvertimeRecord, type BonusRecord, type WorkLedgerData } from "./types";
 import { loadFromGoogleDrive, saveToGoogleDrive } from "./googleDrive";
+import { deleteWorkDocument, listWorkDocuments, uploadWorkDocument, type WorkDocument } from "./driveDocuments";
 
 declare global {
   interface Window {
@@ -21,7 +22,7 @@ declare global {
 }
 
 type GoogleUser = { name: string; email: string; picture?: string };
-type Section = "overview" | "attendance" | "salary" | "leave" | "expenses" | "overtime" | "bonuses" | "reports";
+type Section = "overview" | "attendance" | "salary" | "leave" | "expenses" | "overtime" | "bonuses" | "reports" | "documents";
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 const DRIVE_SCOPE = "openid email profile https://www.googleapis.com/auth/drive.file";
 const today = () => new Date().toISOString().slice(0, 10);
@@ -68,6 +69,8 @@ export default function App() {
   const [message, setMessage] = useState("Your records belong to you. Sign in to connect your Google Drive.");
   const [hasDriveFile, setHasDriveFile] = useState(false);
   const [section, setSection] = useState<Section>("overview");
+  const [documents, setDocuments] = useState<WorkDocument[]>([]);
+  const [documentsBusy, setDocumentsBusy] = useState(false);
 
   useEffect(() => { document.title = "WorkLedger"; }, []);
 
@@ -90,6 +93,7 @@ export default function App() {
             const [profile, savedData] = await Promise.all([getGoogleUser(response.access_token), loadFromGoogleDrive(response.access_token)]);
             setAccessToken(response.access_token); setUser(profile); setData(savedData ?? emptyWorkLedgerData()); setHasDriveFile(Boolean(savedData));
             setMessage(savedData ? "Your WorkLedger records are connected to your Google Drive." : "Your private WorkLedger folder is ready. Add your first records.");
+            try { setDocuments(await listWorkDocuments(response.access_token)); } catch { setDocuments([]); }
           } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect to Google Drive."); }
           finally { setBusy(false); }
         },
@@ -108,12 +112,27 @@ export default function App() {
 
   function signOut() {
     if (accessToken) window.google?.accounts?.oauth2?.revoke(accessToken);
-    setAccessToken(null); setUser(null); setData(emptyWorkLedgerData()); setHasDriveFile(false); setSection("overview");
+    setAccessToken(null); setUser(null); setData(emptyWorkLedgerData()); setHasDriveFile(false); setSection("overview"); setDocuments([]);
     setMessage("Signed out. Your saved records remain in your Google Drive.");
   }
 
   function updateProfile<K extends keyof WorkLedgerData["profile"]>(key: K, value: WorkLedgerData["profile"][K]) {
     setData((current) => ({ ...current, profile: { ...current.profile, [key]: value } }));
+  }
+  async function uploadDocument(file?: File) {
+    if (!file || !accessToken) return;
+    if (file.size > 15 * 1024 * 1024) { setMessage("Please choose a document smaller than 15 MB."); return; }
+    setDocumentsBusy(true);
+    try { await uploadWorkDocument(accessToken, file); setDocuments(await listWorkDocuments(accessToken)); setMessage("Document uploaded to your private Google Drive folder."); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Document upload failed."); }
+    finally { setDocumentsBusy(false); }
+  }
+  async function removeDocument(id: string) {
+    if (!accessToken || !window.confirm("Delete this document from your Google Drive?")) return;
+    setDocumentsBusy(true);
+    try { await deleteWorkDocument(accessToken, id); setDocuments((items) => items.filter((item) => item.id !== id)); setMessage("Document deleted from your Google Drive."); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not delete the document."); }
+    finally { setDocumentsBusy(false); }
   }
   function exportJson() {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -159,6 +178,7 @@ export default function App() {
       {section === "overtime" && <OvertimeSection records={data.overtime} currency={data.profile.currency} onAdd={(r) => addRecord("overtime", r)} onDelete={(id) => removeRecord("overtime", id)} />}
       {section === "bonuses" && <BonusSection records={data.bonuses} currency={data.profile.currency} onAdd={(r) => addRecord("bonuses", r)} onDelete={(id) => removeRecord("bonuses", id)} />}
       {section === "reports" && <ReportsSection data={data} currency={data.profile.currency} onExport={exportReport} />}
+      {section === "documents" && <DocumentsSection documents={documents} busy={documentsBusy} onUpload={uploadDocument} onDelete={removeDocument} />}
       <div className="save-bar"><span><Cloud size={15} /> {hasDriveFile ? "Your Drive copy is available" : "Connect your private Drive copy"}</span><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={16} />{busy ? "Saving…" : "Save to Google Drive"}</button></div>
     </section>}
     <section className="status-strip" aria-live="polite"><span className={accessToken ? "status-dot connected" : "status-dot"} /><span>{message}</span></section>
@@ -205,4 +225,8 @@ function ReportsSection({ data, currency, onExport }: { data: WorkLedgerData; cu
   const expenses = data.expenses.reduce((sum,r) => sum + r.amount,0);
   const overtime = data.overtime.reduce((sum,r) => sum + r.hours,0);
   return <Panel title="Reports & exports" description="A quick summary of the records currently loaded in this account."><div className="report-grid"><Summary icon={Wallet} label="Salary received" value={money(salary,currency)} note="Recorded payments" /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonus,currency)} note="Only marked received" /><Summary icon={Wallet} label="Expenses" value={money(expenses,currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Overtime" value={`${overtime} hours`} note="All overtime entries" /></div><button className="primary-button save-button" onClick={onExport}><ArrowDownToLine size={16} /> Download CSV report</button><p className="panel-note">The CSV includes attendance, salary, leave, expense, overtime and bonus entries. Open it in Excel or Google Sheets. It reflects the records currently loaded, including unsaved changes.</p></Panel>;
+}
+
+function DocumentsSection({ documents, busy, onUpload, onDelete }: { documents: WorkDocument[]; busy: boolean; onUpload: (file?: File) => void; onDelete: (id: string) => void }) {
+  return <Panel title="Private document vault" description="Files are stored in the WorkLedger folder inside your own Google Drive. Maximum upload size: 15 MB per file."><div className="document-upload"><label className="primary-button upload-label"><Plus size={16} /> {busy ? "Working…" : "Choose a document"}<input type="file" disabled={busy} onChange={(e) => { onUpload(e.target.files?.[0]); e.currentTarget.value = ""; }} /></label><span>PDF, images, letters and other work files</span></div><div className="document-list">{documents.length ? documents.map((doc) => <div className="document-row" key={doc.id}><span className="document-icon"><FileText size={18} /></span><div className="document-info"><strong>{doc.name}</strong><small>{doc.mimeType} · {doc.size ? `${(Number(doc.size)/1024/1024).toFixed(2)} MB` : "File"}{doc.modifiedTime ? ` · ${new Date(doc.modifiedTime).toLocaleDateString()}` : ""}</small></div>{doc.webViewLink && <a className="text-button" href={doc.webViewLink} target="_blank" rel="noreferrer">Open</a>}<button className="delete-button" onClick={() => onDelete(doc.id)} disabled={busy} aria-label={`Delete ${doc.name}`}><Trash2 size={15} /></button></div>) : <p className="empty-row">No documents uploaded yet.</p>}</div></Panel>;
 }
