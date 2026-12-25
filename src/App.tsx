@@ -76,6 +76,7 @@ export default function App() {
   const savingRef = useRef(false);
   const savePendingRef = useRef(false);
   const sessionRef = useRef(0);
+  const activeTokenRef = useRef<string | null>(null);
 
   useEffect(() => { latestDataRef.current = data; }, [data]);
   useEffect(() => { document.title = "WorkLedger"; }, []);
@@ -105,9 +106,11 @@ export default function App() {
       }
     } finally {
       savingRef.current = false;
-      if (session === sessionRef.current && savePendingRef.current) {
+      if (savePendingRef.current && activeTokenRef.current) {
         savePendingRef.current = false;
-        window.setTimeout(() => { void persistLatest(token, session); }, 250);
+        const nextToken = activeTokenRef.current;
+        const nextSession = sessionRef.current;
+        window.setTimeout(() => { void persistLatest(nextToken, nextSession); }, 250);
       }
     }
   }
@@ -142,6 +145,7 @@ export default function App() {
             const [profile, savedData] = await Promise.all([getGoogleUser(response.access_token), loadFromGoogleDrive(response.access_token)]);
             const initialData = savedData ?? emptyWorkLedgerData();
             sessionRef.current += 1;
+            activeTokenRef.current = response.access_token!;
             savePendingRef.current = false;
             lastSavedRef.current = JSON.stringify(initialData);
             latestDataRef.current = initialData;
@@ -165,6 +169,7 @@ export default function App() {
 
   function signOut() {
     sessionRef.current += 1;
+    activeTokenRef.current = null;
     savePendingRef.current = false;
     if (accessToken) window.google?.accounts?.oauth2?.revoke(accessToken);
     lastSavedRef.current = ""; latestDataRef.current = emptyWorkLedgerData();
@@ -241,7 +246,7 @@ export default function App() {
           <label>Monthly salary<input type="number" min="0" value={data.profile.monthlySalary || ""} onChange={(e) => updateProfile("monthlySalary", Number(e.target.value))} placeholder="Monthly amount" /></label>
           <label>Weekly hours<input type="number" min="0" value={data.profile.weeklyHours || ""} onChange={(e) => updateProfile("weeklyHours", Number(e.target.value))} placeholder="e.g. 20" /></label>
           <label>Annual leave days<input type="number" min="0" value={data.profile.annualLeaveDays || ""} onChange={(e) => updateProfile("annualLeaveDays", Number(e.target.value))} placeholder="e.g. 10" /></label>
-        </div><p className="panel-note">Changes stay in this session until you save them to Google Drive. Export a JSON backup whenever you need a separate copy.</p><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={17} /> {busy ? "Saving…" : "Save all records"}</button></div>
+        </div><p className="panel-note">Changes are saved to your Google Drive automatically. You can also export a separate JSON backup at any time.</p><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={17} /> {busy ? "Saving…" : "Save all records"}</button></div>
         <div className="summary-grid secondary-summary"><Summary icon={Wallet} label="Recorded expenses" value={money(totalExpenses, data.profile.currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Salary records" value={String(data.salaries.length)} note="Payment entries" /><Summary icon={FileText} label="Leave requests" value={String(data.leaves.length)} note="All statuses" /><Summary icon={BriefcaseBusiness} label="Workdays logged" value={String(data.attendance.length)} note="Attendance entries" /><Summary icon={CalendarDays} label="Overtime hours" value={String(overtimeHours)} note="Hours recorded" /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonusReceived, data.profile.currency)} note="Paid bonuses" /></div>
       </>}
       {section === "attendance" && <AttendanceSection records={data.attendance} onAdd={(r) => addRecord("attendance", r)} onDelete={(id) => removeRecord("attendance", id)} />}
