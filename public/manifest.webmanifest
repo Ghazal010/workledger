@@ -1,10 +1,27 @@
 {
+  "id": "/",
   "name": "WorkLedger",
   "short_name": "WorkLedger",
   "description": "A private home for your work and money records.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#f5f7fb",
   "theme_color": "#101a2b",
-  "icons": []
+  "icons": [
+    {
+      "src": "/workledger-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/workledger-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
 }
