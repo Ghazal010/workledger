@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, Plus, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { emptyWorkLedgerData, calculateWorkedHours, calculateLeaveBalance, calculateMonthlySalary, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type OvertimeRecord, type BonusRecord, type WorkLedgerData } from "./types";
 import { loadFromGoogleDrive, saveToGoogleDrive } from "./googleDrive";
@@ -188,12 +188,12 @@ export default function App() {
   function exportReport() {
     const lines = [
       ["Category","Date / Period","Description","Amount / Hours","Status"],
-      ...data.salaries.map((r) => ["Salary",r.month,"Salary payment",String(r.receivedAmount),"received"]),
+      ...data.salaries.map((r) => ["Salary",r.month,"Expected / received / difference",`${r.expectedAmount} / ${r.receivedAmount} / ${r.receivedAmount-r.expectedAmount}`, "reconciled"]),
       ...data.expenses.map((r) => ["Expense",r.date,r.category,String(r.amount),r.description]),
-      ...data.overtime.map((r) => ["Overtime",r.date,r.notes,String(r.hours),"hours"]),
+      ...data.overtime.map((r) => ["Overtime",r.date,r.notes,`${r.hours} hours; estimated ${r.hours*r.rate}`,r.paid ? "paid" : "unpaid / unknown"]),
       ...data.bonuses.map((r) => ["Bonus",r.date,r.type,String(r.amount),r.status]),
       ...data.leaves.map((r) => ["Leave",r.date,r.type,String(r.days),r.status]),
-      ...data.attendance.map((r) => ["Attendance",r.date,r.notes,`${r.startTime}-${r.endTime}`,"logged"]),
+      ...data.attendance.map((r) => ["Attendance",r.date,r.notes,`${r.startTime}-${r.endTime}; break ${r.breakMinutes} min; net ${calculateWorkedHours(r).toFixed(2)} hours`,"logged"]),
     ];
     const csv = lines.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -299,11 +299,19 @@ function BonusSection({ records, currency, onAdd, onDelete }: { records: BonusRe
   return <Panel title="Bonuses" description="Separate confirmed payments from expected or conditional bonuses."><form className="record-form" onSubmit={submit}><label>Date / period<input name="date" type="date" defaultValue={today()} required /></label><label>Bonus type<input name="type" placeholder="Performance, annual…" required /></label><label>Amount<input name="amount" type="number" min="0" step="0.01" required /></label><label>Status<select name="status"><option value="expected">Expected / conditional</option><option value="received">Received</option><option value="not-earned">Not earned</option></select></label><label className="wide-field">Notes<input name="notes" placeholder="Conditions or payment details" /></label><button className="primary-button save-button"><Plus size={16} /> Add bonus</button></form><RecordRows headers={["Date","Type","Amount","Status","Notes"]} rows={records.map((r) => [r.id,r.date,r.type,money(r.amount,currency),r.status,r.notes || ""]) } onDelete={onDelete} /></Panel>;
 }
 function ReportsSection({ data, currency, onExport }: { data: WorkLedgerData; currency: string; onExport: () => void }) {
-  const salary = data.salaries.reduce((sum,r) => sum + r.receivedAmount,0);
-  const bonus = data.bonuses.filter(r => r.status === "received").reduce((sum,r) => sum + r.amount,0);
-  const expenses = data.expenses.reduce((sum,r) => sum + r.amount,0);
-  const overtime = data.overtime.reduce((sum,r) => sum + r.hours,0);
-  return <Panel title="Reports & exports" description="A quick summary of the records currently loaded in this account."><div className="report-grid"><Summary icon={Wallet} label="Salary received" value={money(salary,currency)} note="Recorded payments" /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonus,currency)} note="Only marked received" /><Summary icon={Wallet} label="Expenses" value={money(expenses,currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Overtime" value={`${overtime} hours`} note="All overtime entries" /></div><button className="primary-button save-button" onClick={onExport}><ArrowDownToLine size={16} /> Download CSV report</button><p className="panel-note">The CSV includes attendance, salary, leave, expense, overtime and bonus entries. Open it in Excel or Google Sheets. It reflects the records currently loaded, including unsaved changes.</p></Panel>;
+  const [period, setPeriod] = useState<"month" | "year">("month");
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const year = month.slice(0, 4);
+  const inPeriod = (date: string) => period === "month" ? date.startsWith(month) : date.startsWith(year);
+  const salary = data.salaries.filter((r) => period === "month" ? r.month === month : r.month.startsWith(year)).reduce((sum,r) => sum + r.receivedAmount,0);
+  const expected = data.salaries.filter((r) => period === "month" ? r.month === month : r.month.startsWith(year)).reduce((sum,r) => sum + r.expectedAmount,0);
+  const deductions = data.salaries.filter((r) => period === "month" ? r.month === month : r.month.startsWith(year)).reduce((sum,r) => sum + r.deductions,0);
+  const bonus = data.bonuses.filter(r => r.status === "received" && inPeriod(r.date)).reduce((sum,r) => sum + r.amount,0);
+  const expenses = data.expenses.filter(r => inPeriod(r.date)).reduce((sum,r) => sum + r.amount,0);
+  const overtime = data.overtime.filter(r => inPeriod(r.date)).reduce((sum,r) => sum + r.hours,0);
+  const hours = data.attendance.filter(r => inPeriod(r.date)).reduce((sum,r) => sum + calculateWorkedHours(r),0);
+  const net = salary + bonus - expenses;
+  return <Panel title="Reports & exports" description="Review a selected month or year. Totals use records currently saved or being edited in this session."><div className="report-controls"><label>Report period<select value={period} onChange={(e) => setPeriod(e.target.value as "month" | "year")}><option value="month">Monthly</option><option value="year">Yearly</option></select></label><label>{period === "month" ? "Month" : "Year"}<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label></div><div className="report-grid"><Summary icon={Wallet} label="Salary received" value={money(salary,currency)} note={`Expected: ${money(expected,currency)}`} /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonus,currency)} note="Only marked received" /><Summary icon={Wallet} label="Expenses" value={money(expenses,currency)} note="Recorded work expenses" /><Summary icon={CircleDollarSign} label="Net recorded inflow" value={money(net,currency)} note="Salary + bonus − expenses" /><Summary icon={CalendarDays} label="Working hours" value={hours.toFixed(2)} note="Net attendance hours" /><Summary icon={CalendarDays} label="Overtime" value={`${overtime} hours`} note="Recorded overtime" /></div><p className="panel-note">Recorded salary deductions for this period: {money(deductions,currency)}. Net recorded inflow does not include taxes or unrecorded payments and is not a payslip calculation.</p><button className="primary-button save-button" onClick={onExport}><ArrowDownToLine size={16} /> Download detailed CSV report</button><p className="panel-note">CSV includes salary differences, attendance net hours, leave, expenses, overtime estimates and bonuses. It reflects unsaved changes too.</p></Panel>;
 }
 
 function DocumentsSection({ documents, busy, onUpload, onDelete }: { documents: WorkDocument[]; busy: boolean; onUpload: (file?: File) => void; onDelete: (id: string) => void }) {
