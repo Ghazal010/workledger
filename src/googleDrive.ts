@@ -61,7 +61,7 @@ export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
   if (!isText(profile.employer) || !isText(profile.position) || !isText(profile.startDate) ||
       !isText(profile.currency) || !isNumber(profile.monthlySalary) || !isNumber(profile.weeklyHours) ||
       !isNumber(profile.dailyHours) || !isNumber(profile.probationMonths) || !isNumber(profile.annualLeaveDays) ||
-      !isNumber(profile.annualBonusMaximum) || !Array.isArray(profile.workDays) || !profile.workDays.every(isText)) throw invalid();
+      !isNumber(profile.annualBonusMaximum) || [profile.monthlySalary, profile.weeklyHours, profile.dailyHours, profile.probationMonths, profile.annualLeaveDays, profile.annualBonusMaximum].some((n) => n < 0) || !Array.isArray(profile.workDays) || !profile.workDays.every(isText)) throw invalid();
 
   const attendance = saved.attendance;
   const salaries = saved.salaries;
@@ -69,12 +69,12 @@ export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
   const expenses = saved.expenses;
   const overtime = saved.overtime ?? [];
   const bonuses = saved.bonuses ?? [];
-  if (!attendance.every((r) => hasId(r) && isText(r.date) && isText(r.startTime) && isText(r.endTime) && isNumber(r.breakMinutes) && isText(r.notes)) ||
-      !salaries.every((r) => hasId(r) && isText(r.month) && isNumber(r.expectedAmount) && isNumber(r.receivedAmount) && isText(r.receivedDate) && isNumber(r.deductions) && isText(r.notes)) ||
-      !leaves.every((r) => hasId(r) && isText(r.date) && ["annual","sick","compassionate","unpaid","other"].includes(String(r.type)) && isNumber(r.days) && ["requested","approved","rejected"].includes(String(r.status)) && isText(r.notes)) ||
-      !expenses.every((r) => hasId(r) && isText(r.date) && isText(r.category) && isNumber(r.amount) && isText(r.description)) ||
-      !overtime.every((r) => hasId(r) && isText(r.date) && isNumber(r.hours) && isNumber(r.rate) && typeof r.paid === "boolean" && isText(r.notes)) ||
-      !bonuses.every((r) => hasId(r) && isText(r.date) && isText(r.type) && isNumber(r.amount) && ["expected","received","not-earned"].includes(String(r.status)) && isText(r.notes))) throw invalid();
+  if (!attendance.every((r) => hasId(r) && isText(r.date) && isText(r.startTime) && isText(r.endTime) && isNumber(r.breakMinutes) && r.breakMinutes >= 0 && isText(r.notes)) ||
+      !salaries.every((r) => hasId(r) && isText(r.month) && isNumber(r.expectedAmount) && isNumber(r.receivedAmount) && isText(r.receivedDate) && isNumber(r.deductions) && r.expectedAmount >= 0 && r.receivedAmount >= 0 && r.deductions >= 0 && isText(r.notes)) ||
+      !leaves.every((r) => hasId(r) && isText(r.date) && ["annual","sick","compassionate","unpaid","other"].includes(String(r.type)) && isNumber(r.days) && r.days > 0 && ["requested","approved","rejected"].includes(String(r.status)) && isText(r.notes)) ||
+      !expenses.every((r) => hasId(r) && isText(r.date) && isText(r.category) && isNumber(r.amount) && r.amount >= 0 && isText(r.description)) ||
+      !overtime.every((r) => hasId(r) && isText(r.date) && isNumber(r.hours) && isNumber(r.rate) && r.hours > 0 && r.rate >= 0 && typeof r.paid === "boolean" && isText(r.notes)) ||
+      !bonuses.every((r) => hasId(r) && isText(r.date) && isText(r.type) && isNumber(r.amount) && r.amount >= 0 && ["expected","received","not-earned"].includes(String(r.status)) && isText(r.notes))) throw invalid();
 
   return { ...emptyWorkLedgerData(), ...saved, schemaVersion: 1, profile, attendance, salaries, leaves, expenses, overtime, bonuses };
 }
