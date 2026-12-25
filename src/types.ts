@@ -51,8 +51,9 @@ export function calculateLeaveBalance(profile: EmploymentProfile, leaves: LeaveR
 }
 
 export function calculateMonthlySalary(profile: EmploymentProfile, month: string): number {
-  if (!profile.monthlySalary || !/^\\d{4}-\\d{2}$/.test(month)) return 0;
+  if (!profile.monthlySalary || !/^\d{4}-\d{2}$/.test(month)) return 0;
   const [year, monthNumber] = month.split("-").map(Number);
+  if (monthNumber < 1 || monthNumber > 12) return 0;
   const monthStart = new Date(year, monthNumber - 1, 1);
   const monthEnd = new Date(year, monthNumber, 0);
   if (profile.startDate) {
