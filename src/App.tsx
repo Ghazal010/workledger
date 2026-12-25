@@ -77,7 +77,8 @@ export default function App() {
   const totalReceived = useMemo(() => data.salaries.reduce((sum, item) => sum + item.receivedAmount, 0), [data.salaries]);
   const totalExpenses = useMemo(() => data.expenses.reduce((sum, item) => sum + item.amount, 0), [data.expenses]);
   const approvedLeave = useMemo(() => data.leaves.filter((item) => item.status === "approved").reduce((sum, item) => sum + item.days, 0), [data.leaves]);
-  const overtimeHours = useMemo(() => data.overtime.reduce((sum, item) => sum + item.hours, 0), [data.overtime]);\n  const bonusReceived = useMemo(() => data.bonuses.filter((item) => item.status === "received").reduce((sum, item) => sum + item.amount, 0), [data.bonuses]);
+  const overtimeHours = useMemo(() => data.overtime.reduce((sum, item) => sum + item.hours, 0), [data.overtime]);
+  const bonusReceived = useMemo(() => data.bonuses.filter((item) => item.status === "received").reduce((sum, item) => sum + item.amount, 0), [data.bonuses]);
 
   async function signIn() {
     if (!CLIENT_ID) { setMessage("Google sign-in setup is not finished yet. The app needs its Google OAuth Client ID."); return; }
