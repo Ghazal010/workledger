@@ -40,7 +40,7 @@ async function getOrCreateFolder(accessToken: string): Promise<string> {
   return created.id;
 }
 
-function validateWorkLedgerData(value: unknown): WorkLedgerData {
+export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
   if (!value || typeof value !== "object") throw new Error("The saved WorkLedger file is not valid. Your original Drive file has been left untouched.");
   const saved = value as Partial<WorkLedgerData>;
   if (saved.schemaVersion !== undefined && saved.schemaVersion !== 1) {
@@ -85,7 +85,7 @@ export async function loadFromGoogleDrive(accessToken: string): Promise<WorkLedg
   let parsed: unknown;
   try { parsed = await response.json(); }
   catch { throw new Error("The saved WorkLedger file could not be read. It has not been overwritten."); }
-  return validateWorkLedgerData(parsed);
+  return validateWorkLedgerBackup(parsed);
 }
 
 export async function saveToGoogleDrive(accessToken: string, data: WorkLedgerData): Promise<void> {
