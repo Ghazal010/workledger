@@ -74,43 +74,50 @@ export default function App() {
   const latestDataRef = useRef(data);
   const lastSavedRef = useRef("");
   const savingRef = useRef(false);
+  const savePendingRef = useRef(false);
+  const sessionRef = useRef(0);
 
   useEffect(() => { latestDataRef.current = data; }, [data]);
   useEffect(() => { document.title = "WorkLedger"; }, []);
 
+  async function persistLatest(token: string, session: number, manual = false) {
+    if (savingRef.current) { savePendingRef.current = true; return; }
+    savingRef.current = true;
+    try {
+      do {
+        savePendingRef.current = false;
+        const snapshot = JSON.stringify(latestDataRef.current);
+        if (snapshot !== lastSavedRef.current) {
+          await saveToGoogleDrive(token, latestDataRef.current);
+          if (session !== sessionRef.current) return;
+          lastSavedRef.current = snapshot;
+          setHasDriveFile(true);
+        }
+      } while (session === sessionRef.current && (savePendingRef.current || JSON.stringify(latestDataRef.current) !== lastSavedRef.current));
+      if (session === sessionRef.current) {
+        setMessage(manual
+          ? `Saved to your Google Drive at ${new Date().toLocaleTimeString()}.`
+          : "All changes saved to your Google Drive automatically.");
+      }
+    } catch (error) {
+      if (session === sessionRef.current) {
+        setMessage(error instanceof Error ? error.message : "Could not save your records. Please try again.");
+      }
+    } finally {
+      savingRef.current = false;
+      if (session === sessionRef.current && savePendingRef.current) {
+        savePendingRef.current = false;
+        window.setTimeout(() => { void persistLatest(token, session); }, 250);
+      }
+    }
+  }
+
   useEffect(() => {
     if (!accessToken) return;
-    const snapshot = JSON.stringify(data);
-    if (snapshot === lastSavedRef.current) return;
+    if (JSON.stringify(data) === lastSavedRef.current) return;
     setMessage("Unsaved changes. WorkLedger will save them to your Google Drive shortly.");
-    const timer = window.setTimeout(async () => {
-      if (savingRef.current) return;
-      savingRef.current = true;
-      try {
-        const latest = latestDataRef.current;
-        await saveToGoogleDrive(accessToken, latest);
-        lastSavedRef.current = JSON.stringify(latest);
-        setHasDriveFile(true);
-        setMessage("All changes saved to your Google Drive automatically.");
-      } catch (error) {
-        setMessage(error instanceof Error ? error.message : "Automatic save failed. Please use Save to Google Drive.");
-      } finally {
-        savingRef.current = false;
-        if (JSON.stringify(latestDataRef.current) !== lastSavedRef.current) {
-          window.setTimeout(() => {
-            const latest = latestDataRef.current;
-            if (!accessToken || savingRef.current || JSON.stringify(latest) === lastSavedRef.current) return;
-            savingRef.current = true;
-            saveToGoogleDrive(accessToken, latest).then(() => {
-              lastSavedRef.current = JSON.stringify(latest);
-              setHasDriveFile(true);
-              setMessage("All changes saved to your Google Drive automatically.");
-            }).catch((error) => setMessage(error instanceof Error ? error.message : "Automatic save failed."))
-              .finally(() => { savingRef.current = false; });
-          }, 700);
-        }
-      }
-    }, 1200);
+    const session = sessionRef.current;
+    const timer = window.setTimeout(() => { void persistLatest(accessToken, session); }, 1200);
     return () => window.clearTimeout(timer);
   }, [accessToken, data]);
 
@@ -134,6 +141,8 @@ export default function App() {
           try {
             const [profile, savedData] = await Promise.all([getGoogleUser(response.access_token), loadFromGoogleDrive(response.access_token)]);
             const initialData = savedData ?? emptyWorkLedgerData();
+            sessionRef.current += 1;
+            savePendingRef.current = false;
             lastSavedRef.current = JSON.stringify(initialData);
             latestDataRef.current = initialData;
             setAccessToken(response.access_token); setUser(profile); setData(initialData); setHasDriveFile(Boolean(savedData));
@@ -150,12 +159,13 @@ export default function App() {
   async function saveRecords() {
     if (!accessToken || busy) return;
     setBusy(true);
-    try { await saveToGoogleDrive(accessToken, data); lastSavedRef.current = JSON.stringify(data); setHasDriveFile(true); setMessage(`Saved to your Google Drive at ${new Date().toLocaleTimeString()}.`); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Could not save your records."); }
-    finally { setBusy(false); }
+    await persistLatest(accessToken, sessionRef.current, true);
+    setBusy(false);
   }
 
   function signOut() {
+    sessionRef.current += 1;
+    savePendingRef.current = false;
     if (accessToken) window.google?.accounts?.oauth2?.revoke(accessToken);
     lastSavedRef.current = ""; latestDataRef.current = emptyWorkLedgerData();
     setAccessToken(null); setUser(null); setData(emptyWorkLedgerData()); setHasDriveFile(false); setSection("overview"); setDocuments([]);
