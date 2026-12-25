@@ -54,4 +54,4 @@ Never commit OAuth secrets or private user data. The client ID is public configu
 
 ## Current status
 
-Project foundation is in progress. GitHub Actions runs a build check on pushes and pull requests. The app is not yet deployed and should not yet be used as the only copy of important employment or financial records.
+Project foundation is in progress. The workspace currently includes attendance, salary, leave, expenses, overtime, bonuses, a Google Drive document vault and CSV reporting. GitHub Actions runs a build check on pushes and pull requests. The app is not yet deployed, OAuth is not configured, and it should not yet be used as the only copy of important employment or financial records.
