@@ -55,6 +55,8 @@ function validateWorkLedgerData(value: unknown): WorkLedgerData {
     salaries: saved.salaries,
     leaves: saved.leaves,
     expenses: saved.expenses,
+    overtime: Array.isArray(saved.overtime) ? saved.overtime : [],
+    bonuses: Array.isArray(saved.bonuses) ? saved.bonuses : [],
   };
 }
 
