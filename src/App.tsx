@@ -140,6 +140,21 @@ export default function App() {
     const url = URL.createObjectURL(blob); const link = document.createElement("a");
     link.href = url; link.download = "workledger-backup.json"; link.click(); URL.revokeObjectURL(url);
   }
+  function exportReport() {
+    const lines = [
+      ["Category","Date / Period","Description","Amount / Hours","Status"],
+      ...data.salaries.map((r) => ["Salary",r.month,"Salary payment",String(r.receivedAmount),"received"]),
+      ...data.expenses.map((r) => ["Expense",r.date,r.category,String(r.amount),r.description]),
+      ...data.overtime.map((r) => ["Overtime",r.date,r.notes,String(r.hours),"hours"]),
+      ...data.bonuses.map((r) => ["Bonus",r.date,r.type,String(r.amount),r.status]),
+      ...data.leaves.map((r) => ["Leave",r.date,r.type,String(r.days),r.status]),
+      ...data.attendance.map((r) => ["Attendance",r.date,r.notes,`${r.startTime}-${r.endTime}`,"logged"]),
+    ];
+    const csv = lines.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a"); link.href = url; link.download = "workledger-report.csv"; link.click(); URL.revokeObjectURL(url);
+  }
+
   function addRecord<K extends "attendance" | "salaries" | "leaves" | "expenses" | "overtime" | "bonuses">(key: K, record: WorkLedgerData[K][number]) {
     setData((current) => ({ ...current, [key]: [...current[key], record] }));
   }
@@ -149,7 +164,9 @@ export default function App() {
 
   const nav: { id: Section; label: string; icon: typeof CalendarDays }[] = [
     { id: "overview", label: "Overview", icon: BriefcaseBusiness }, { id: "attendance", label: "Attendance", icon: CalendarDays },
-    { id: "salary", label: "Salary", icon: CircleDollarSign }, { id: "leave", label: "Leave", icon: FileText }, { id: "expenses", label: "Expenses", icon: Wallet },
+    { id: "salary", label: "Salary", icon: CircleDollarSign }, { id: "leave", label: "Leave", icon: FileText },
+    { id: "expenses", label: "Expenses", icon: Wallet }, { id: "overtime", label: "Overtime", icon: CalendarDays },
+    { id: "bonuses", label: "Bonuses", icon: CircleDollarSign }, { id: "documents", label: "Documents", icon: FileText }, { id: "reports", label: "Reports", icon: ArrowDownToLine },
   ];
 
   return <main className="app-shell">
