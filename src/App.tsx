@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, Plus, ShieldCheck, Trash2, Wallet } from "lucide-react";
-import { emptyWorkLedgerData, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type WorkLedgerData } from "./types";
+import { emptyWorkLedgerData, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type OvertimeRecord, type BonusRecord, type WorkLedgerData } from "./types";
 import { loadFromGoogleDrive, saveToGoogleDrive } from "./googleDrive";
 
 declare global {
@@ -21,7 +21,7 @@ declare global {
 }
 
 type GoogleUser = { name: string; email: string; picture?: string };
-type Section = "overview" | "attendance" | "salary" | "leave" | "expenses";
+type Section = "overview" | "attendance" | "salary" | "leave" | "expenses" | "overtime" | "bonuses" | "reports";
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 const DRIVE_SCOPE = "openid email profile https://www.googleapis.com/auth/drive.file";
 const today = () => new Date().toISOString().slice(0, 10);
@@ -73,7 +73,7 @@ export default function App() {
 
   const totalReceived = useMemo(() => data.salaries.reduce((sum, item) => sum + item.receivedAmount, 0), [data.salaries]);
   const totalExpenses = useMemo(() => data.expenses.reduce((sum, item) => sum + item.amount, 0), [data.expenses]);
-  const approvedLeave = useMemo(() => data.leaves.filter((item) => item.status === "approved").reduce((sum, item) => sum + item.days, 0), [data.leaves]);
+  const approvedLeave = useMemo(() => data.leaves.filter((item) => item.status === "approved").reduce((sum, item) => sum + item.days, 0), [data.leaves]);\n  const overtimeHours = useMemo(() => data.overtime.reduce((sum, item) => sum + item.hours, 0), [data.overtime]);\n  const bonusReceived = useMemo(() => data.bonuses.filter((item) => item.status === "received").reduce((sum, item) => sum + item.amount, 0), [data.bonuses]);
 
   async function signIn() {
     if (!CLIENT_ID) { setMessage("Google sign-in setup is not finished yet. The app needs its Google OAuth Client ID."); return; }
@@ -120,10 +120,10 @@ export default function App() {
     const url = URL.createObjectURL(blob); const link = document.createElement("a");
     link.href = url; link.download = "workledger-backup.json"; link.click(); URL.revokeObjectURL(url);
   }
-  function addRecord<K extends "attendance" | "salaries" | "leaves" | "expenses">(key: K, record: WorkLedgerData[K][number]) {
+  function addRecord<K extends "attendance" | "salaries" | "leaves" | "expenses" | "overtime" | "bonuses">(key: K, record: WorkLedgerData[K][number]) {
     setData((current) => ({ ...current, [key]: [...current[key], record] }));
   }
-  function removeRecord<K extends "attendance" | "salaries" | "leaves" | "expenses">(key: K, id: string) {
+  function removeRecord<K extends "attendance" | "salaries" | "leaves" | "expenses" | "overtime" | "bonuses">(key: K, id: string) {
     setData((current) => ({ ...current, [key]: current[key].filter((record) => record.id !== id) }));
   }
 
@@ -150,12 +150,15 @@ export default function App() {
           <label>Weekly hours<input type="number" min="0" value={data.profile.weeklyHours || ""} onChange={(e) => updateProfile("weeklyHours", Number(e.target.value))} placeholder="e.g. 20" /></label>
           <label>Annual leave days<input type="number" min="0" value={data.profile.annualLeaveDays || ""} onChange={(e) => updateProfile("annualLeaveDays", Number(e.target.value))} placeholder="e.g. 10" /></label>
         </div><p className="panel-note">Changes stay in this session until you save them to Google Drive. Export a JSON backup whenever you need a separate copy.</p><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={17} /> {busy ? "Saving…" : "Save all records"}</button></div>
-        <div className="summary-grid secondary-summary"><Summary icon={Wallet} label="Recorded expenses" value={money(totalExpenses, data.profile.currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Salary records" value={String(data.salaries.length)} note="Payment entries" /><Summary icon={FileText} label="Leave requests" value={String(data.leaves.length)} note="All statuses" /><Summary icon={BriefcaseBusiness} label="Workdays logged" value={String(data.attendance.length)} note="Attendance entries" /></div>
+        <div className="summary-grid secondary-summary"><Summary icon={Wallet} label="Recorded expenses" value={money(totalExpenses, data.profile.currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Salary records" value={String(data.salaries.length)} note="Payment entries" /><Summary icon={FileText} label="Leave requests" value={String(data.leaves.length)} note="All statuses" /><Summary icon={BriefcaseBusiness} label="Workdays logged" value={String(data.attendance.length)} note="Attendance entries" /><Summary icon={CalendarDays} label="Overtime hours" value={String(overtimeHours)} note="Hours recorded" /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonusReceived, data.profile.currency)} note="Paid bonuses" /></div>
       </>}
       {section === "attendance" && <AttendanceSection records={data.attendance} onAdd={(r) => addRecord("attendance", r)} onDelete={(id) => removeRecord("attendance", id)} />}
       {section === "salary" && <SalarySection records={data.salaries} currency={data.profile.currency} onAdd={(r) => addRecord("salaries", r)} onDelete={(id) => removeRecord("salaries", id)} />}
       {section === "leave" && <LeaveSection records={data.leaves} onAdd={(r) => addRecord("leaves", r)} onDelete={(id) => removeRecord("leaves", id)} />}
       {section === "expenses" && <ExpenseSection records={data.expenses} currency={data.profile.currency} onAdd={(r) => addRecord("expenses", r)} onDelete={(id) => removeRecord("expenses", id)} />}
+      {section === "overtime" && <OvertimeSection records={data.overtime} currency={data.profile.currency} onAdd={(r) => addRecord("overtime", r)} onDelete={(id) => removeRecord("overtime", id)} />}
+      {section === "bonuses" && <BonusSection records={data.bonuses} currency={data.profile.currency} onAdd={(r) => addRecord("bonuses", r)} onDelete={(id) => removeRecord("bonuses", id)} />}
+      {section === "reports" && <ReportsSection data={data} currency={data.profile.currency} onExport={exportReport} />}
       <div className="save-bar"><span><Cloud size={15} /> {hasDriveFile ? "Your Drive copy is available" : "Connect your private Drive copy"}</span><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={16} />{busy ? "Saving…" : "Save to Google Drive"}</button></div>
     </section>}
     <section className="status-strip" aria-live="polite"><span className={accessToken ? "status-dot connected" : "status-dot"} /><span>{message}</span></section>
@@ -184,4 +187,22 @@ function LeaveSection({ records, onAdd, onDelete }: { records: LeaveRecord[]; on
 function ExpenseSection({ records, currency, onAdd, onDelete }: { records: ExpenseRecord[]; currency: string; onAdd: (r: ExpenseRecord) => void; onDelete: (id: string) => void }) {
   function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), category: String(f.get("category")), amount: Number(f.get("amount")), description: String(f.get("description") || "") }); e.currentTarget.reset(); }
   return <Panel title="Work expenses" description="Record work-related spending and keep a running total."><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Category<select name="category"><option>Travel</option><option>Meals</option><option>Internet</option><option>Equipment</option><option>Training</option><option>Other</option></select></label><label>Amount<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>Description<input name="description" placeholder="What was this for?" /></label><button className="primary-button save-button"><Plus size={16} /> Add expense</button></form><RecordRows headers={["Date","Category","Amount","Description"]} rows={records.map((r) => [r.id,r.date,r.category,money(r.amount,currency),r.description || ""]) } onDelete={onDelete} /></Panel>;
+}
+
+function OvertimeSection({ records, currency, onAdd, onDelete }: { records: OvertimeRecord[]; currency: string; onAdd: (r: OvertimeRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), hours: Number(f.get("hours")), rate: Number(f.get("rate") || 0), paid: f.get("paid") === "yes", notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
+  const total = records.reduce((sum, r) => sum + r.hours, 0);
+  const estimate = records.reduce((sum, r) => sum + r.hours * r.rate, 0);
+  return <Panel title="Overtime" description="Track additional hours and any agreed hourly payment rate. Estimated pay is only a record, not a payroll calculation."><div className="mini-stats"><span><strong>{total}</strong> total hours</span><span><strong>{money(estimate,currency)}</strong> estimated value</span></div><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Hours<input name="hours" type="number" min="0.25" step="0.25" required /></label><label>Hourly rate<input name="rate" type="number" min="0" step="0.01" defaultValue="0" /></label><label>Payment status<select name="paid"><option value="no">Not paid / unknown</option><option value="yes">Paid</option></select></label><label className="wide-field">Notes<input name="notes" placeholder="Reason or approval details" /></label><button className="primary-button save-button"><Plus size={16} /> Add overtime</button></form><RecordRows headers={["Date","Hours","Rate","Estimated","Status","Notes"]} rows={records.map((r) => [r.id,r.date,r.hours,money(r.rate,currency),money(r.hours*r.rate,currency),r.paid ? "Paid" : "Unpaid / unknown",r.notes || ""]) } onDelete={onDelete} /></Panel>;
+}
+function BonusSection({ records, currency, onAdd, onDelete }: { records: BonusRecord[]; currency: string; onAdd: (r: BonusRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), type: String(f.get("type")), amount: Number(f.get("amount")), status: String(f.get("status")) as BonusRecord["status"], notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
+  return <Panel title="Bonuses" description="Separate confirmed payments from expected or conditional bonuses."><form className="record-form" onSubmit={submit}><label>Date / period<input name="date" type="date" defaultValue={today()} required /></label><label>Bonus type<input name="type" placeholder="Performance, annual…" required /></label><label>Amount<input name="amount" type="number" min="0" step="0.01" required /></label><label>Status<select name="status"><option value="expected">Expected / conditional</option><option value="received">Received</option><option value="not-earned">Not earned</option></select></label><label className="wide-field">Notes<input name="notes" placeholder="Conditions or payment details" /></label><button className="primary-button save-button"><Plus size={16} /> Add bonus</button></form><RecordRows headers={["Date","Type","Amount","Status","Notes"]} rows={records.map((r) => [r.id,r.date,r.type,money(r.amount,currency),r.status,r.notes || ""]) } onDelete={onDelete} /></Panel>;
+}
+function ReportsSection({ data, currency, onExport }: { data: WorkLedgerData; currency: string; onExport: () => void }) {
+  const salary = data.salaries.reduce((sum,r) => sum + r.receivedAmount,0);
+  const bonus = data.bonuses.filter(r => r.status === "received").reduce((sum,r) => sum + r.amount,0);
+  const expenses = data.expenses.reduce((sum,r) => sum + r.amount,0);
+  const overtime = data.overtime.reduce((sum,r) => sum + r.hours,0);
+  return <Panel title="Reports & exports" description="A quick summary of the records currently loaded in this account."><div className="report-grid"><Summary icon={Wallet} label="Salary received" value={money(salary,currency)} note="Recorded payments" /><Summary icon={CircleDollarSign} label="Bonuses received" value={money(bonus,currency)} note="Only marked received" /><Summary icon={Wallet} label="Expenses" value={money(expenses,currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Overtime" value={`${overtime} hours`} note="All overtime entries" /></div><button className="primary-button save-button" onClick={onExport}><ArrowDownToLine size={16} /> Download CSV report</button><p className="panel-note">The CSV includes attendance, salary, leave, expense, overtime and bonus entries. Open it in Excel or Google Sheets. It reflects the records currently loaded, including unsaved changes.</p></Panel>;
 }
