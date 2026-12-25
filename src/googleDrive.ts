@@ -43,20 +43,33 @@ async function getOrCreateFolder(accessToken: string): Promise<string> {
 function validateWorkLedgerData(value: unknown): WorkLedgerData {
   if (!value || typeof value !== "object") throw new Error("The saved WorkLedger file is not valid. Your original Drive file has been left untouched.");
   const saved = value as Partial<WorkLedgerData>;
-  if (!saved.profile || typeof saved.profile !== "object" || !Array.isArray(saved.attendance) || !Array.isArray(saved.salaries) || !Array.isArray(saved.leaves) || !Array.isArray(saved.expenses)) {
+  if (saved.schemaVersion !== undefined && saved.schemaVersion !== 1) {
+    throw new Error("This WorkLedger backup uses a newer or unsupported format. It has been left untouched to prevent data loss.");
+  }
+  const requiredLists = [saved.attendance, saved.salaries, saved.leaves, saved.expenses];
+  if (!saved.profile || typeof saved.profile !== "object" || requiredLists.some((list) => !Array.isArray(list))) {
     throw new Error("The saved WorkLedger file has an unrecognised format. It has not been overwritten.");
+  }
+  const optionalLists = [saved.overtime, saved.bonuses];
+  if (optionalLists.some((list) => list !== undefined && !Array.isArray(list))) {
+    throw new Error("The saved WorkLedger file contains an invalid record list. It has not been overwritten.");
+  }
+  const allRecords = [...saved.attendance, ...saved.salaries, ...saved.leaves, ...saved.expenses,
+    ...(saved.overtime ?? []), ...(saved.bonuses ?? [])];
+  if (allRecords.some((record) => !record || typeof record !== "object" || typeof record.id !== "string" || !record.id)) {
+    throw new Error("The saved WorkLedger file contains an invalid record. It has not been overwritten.");
   }
   return {
     ...emptyWorkLedgerData(),
     ...saved,
     schemaVersion: 1,
     profile: { ...emptyWorkLedgerData().profile, ...saved.profile },
-    attendance: saved.attendance,
-    salaries: saved.salaries,
-    leaves: saved.leaves,
-    expenses: saved.expenses,
-    overtime: Array.isArray(saved.overtime) ? saved.overtime : [],
-    bonuses: Array.isArray(saved.bonuses) ? saved.bonuses : [],
+    attendance: saved.attendance!,
+    salaries: saved.salaries!,
+    leaves: saved.leaves!,
+    expenses: saved.expenses!,
+    overtime: saved.overtime ?? [],
+    bonuses: saved.bonuses ?? [],
   };
 }
 
