@@ -71,8 +71,48 @@ export default function App() {
   const [section, setSection] = useState<Section>("overview");
   const [documents, setDocuments] = useState<WorkDocument[]>([]);
   const [documentsBusy, setDocumentsBusy] = useState(false);
+  const latestDataRef = useRef(data);
+  const lastSavedRef = useRef("");
+  const savingRef = useRef(false);
 
+  useEffect(() => { latestDataRef.current = data; }, [data]);
   useEffect(() => { document.title = "WorkLedger"; }, []);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const snapshot = JSON.stringify(data);
+    if (snapshot === lastSavedRef.current) return;
+    setMessage("Unsaved changes. WorkLedger will save them to your Google Drive shortly.");
+    const timer = window.setTimeout(async () => {
+      if (savingRef.current) return;
+      savingRef.current = true;
+      try {
+        const latest = latestDataRef.current;
+        await saveToGoogleDrive(accessToken, latest);
+        lastSavedRef.current = JSON.stringify(latest);
+        setHasDriveFile(true);
+        setMessage("All changes saved to your Google Drive automatically.");
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Automatic save failed. Please use Save to Google Drive.");
+      } finally {
+        savingRef.current = false;
+        if (JSON.stringify(latestDataRef.current) !== lastSavedRef.current) {
+          window.setTimeout(() => {
+            const latest = latestDataRef.current;
+            if (!accessToken || savingRef.current || JSON.stringify(latest) === lastSavedRef.current) return;
+            savingRef.current = true;
+            saveToGoogleDrive(accessToken, latest).then(() => {
+              lastSavedRef.current = JSON.stringify(latest);
+              setHasDriveFile(true);
+              setMessage("All changes saved to your Google Drive automatically.");
+            }).catch((error) => setMessage(error instanceof Error ? error.message : "Automatic save failed."))
+              .finally(() => { savingRef.current = false; });
+          }, 700);
+        }
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [accessToken, data]);
 
   const totalReceived = useMemo(() => data.salaries.reduce((sum, item) => sum + item.receivedAmount, 0), [data.salaries]);
   const totalExpenses = useMemo(() => data.expenses.reduce((sum, item) => sum + item.amount, 0), [data.expenses]);
@@ -93,7 +133,10 @@ export default function App() {
           if (response.error || !response.access_token) { setBusy(false); setMessage("Google sign-in was not completed. Please try again."); return; }
           try {
             const [profile, savedData] = await Promise.all([getGoogleUser(response.access_token), loadFromGoogleDrive(response.access_token)]);
-            setAccessToken(response.access_token); setUser(profile); setData(savedData ?? emptyWorkLedgerData()); setHasDriveFile(Boolean(savedData));
+            const initialData = savedData ?? emptyWorkLedgerData();
+            lastSavedRef.current = JSON.stringify(initialData);
+            latestDataRef.current = initialData;
+            setAccessToken(response.access_token); setUser(profile); setData(initialData); setHasDriveFile(Boolean(savedData));
             setMessage(savedData ? "Your WorkLedger records are connected to your Google Drive." : "Your private WorkLedger folder is ready. Add your first records.");
             try { setDocuments(await listWorkDocuments(response.access_token)); } catch { setDocuments([]); }
           } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect to Google Drive."); }
@@ -107,13 +150,14 @@ export default function App() {
   async function saveRecords() {
     if (!accessToken || busy) return;
     setBusy(true);
-    try { await saveToGoogleDrive(accessToken, data); setHasDriveFile(true); setMessage(`Saved to your Google Drive at ${new Date().toLocaleTimeString()}.`); }
+    try { await saveToGoogleDrive(accessToken, data); lastSavedRef.current = JSON.stringify(data); setHasDriveFile(true); setMessage(`Saved to your Google Drive at ${new Date().toLocaleTimeString()}.`); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Could not save your records."); }
     finally { setBusy(false); }
   }
 
   function signOut() {
     if (accessToken) window.google?.accounts?.oauth2?.revoke(accessToken);
+    lastSavedRef.current = ""; latestDataRef.current = emptyWorkLedgerData();
     setAccessToken(null); setUser(null); setData(emptyWorkLedgerData()); setHasDriveFile(false); setSection("overview"); setDocuments([]);
     setMessage("Signed out. Your saved records remain in your Google Drive.");
   }
@@ -228,8 +272,11 @@ function AttendanceSection({ records, onAdd, onDelete }: { records: AttendanceRe
   return <Panel title="Attendance" description="Log your working days, hours and notes."><div className="mini-stats"><span><strong>{totalHours.toFixed(2)}</strong> net hours recorded</span><span><strong>{records.length}</strong> attendance entries</span></div><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Start time<input name="start" type="time" required /></label><label>End time<input name="end" type="time" required /></label><label>Break (minutes)<input name="break" type="number" min="0" defaultValue="0" /></label><label className="wide-field">Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add attendance</button></form><RecordRows headers={["Date","Start","End","Break","Net hours","Notes"]} rows={records.map((r) => [r.id,r.date,r.startTime,r.endTime,`${r.breakMinutes} min`,calculateWorkedHours(r).toFixed(2),r.notes || ""]) } onDelete={onDelete} /></Panel>;
 }
 function SalarySection({ records, currency, onAdd, onDelete }: { records: SalaryRecord[]; currency: string; onAdd: (r: SalaryRecord) => void; onDelete: (id: string) => void }) {
+  const expectedTotal = records.reduce((sum, r) => sum + r.expectedAmount, 0);
+  const receivedTotal = records.reduce((sum, r) => sum + r.receivedAmount, 0);
+  const variance = receivedTotal - expectedTotal;
   function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), month: String(f.get("month")), expectedAmount: Number(f.get("expected")), receivedAmount: Number(f.get("received")), receivedDate: String(f.get("date") || ""), deductions: Number(f.get("deductions") || 0), notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
-  return <Panel title="Salary payments" description="Compare expected salary with what actually arrived."><form className="record-form" onSubmit={submit}><label>Salary month<input name="month" type="month" required /></label><label>Expected amount<input name="expected" type="number" min="0" step="0.01" required /></label><label>Received amount<input name="received" type="number" min="0" step="0.01" required /></label><label>Payment date<input name="date" type="date" /></label><label>Deductions<input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label><label>Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add payment</button></form><RecordRows headers={["Month","Expected","Received","Paid on","Deductions","Notes"]} rows={records.map((r) => [r.id,r.month,money(r.expectedAmount,currency),money(r.receivedAmount,currency),r.receivedDate || "Not set",money(r.deductions,currency),r.notes || ""]) } onDelete={onDelete} /></Panel>;
+  return <Panel title="Salary payments" description="Compare expected salary with what actually arrived."><div className="mini-stats"><span><strong>{money(expectedTotal,currency)}</strong> expected</span><span><strong>{money(receivedTotal,currency)}</strong> received</span><span><strong>{money(variance,currency)}</strong> {variance < 0 ? "shortfall" : variance > 0 ? "above expected" : "difference"}</span></div><form className="record-form" onSubmit={submit}><label>Salary month<input name="month" type="month" required /></label><label>Expected amount<input name="expected" type="number" min="0" step="0.01" required /></label><label>Received amount<input name="received" type="number" min="0" step="0.01" required /></label><label>Payment date<input name="date" type="date" /></label><label>Deductions<input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label><label>Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add payment</button></form><RecordRows headers={["Month","Expected","Received","Difference","Paid on","Deductions","Notes"]} rows={records.map((r) => [r.id,r.month,money(r.expectedAmount,currency),money(r.receivedAmount,currency),money(r.receivedAmount-r.expectedAmount,currency),r.receivedDate || "Not set",money(r.deductions,currency),r.notes || ""]) } onDelete={onDelete} /></Panel>;
 }
 function LeaveSection({ records, annualLeaveDays, startDate, onAdd, onDelete }: { records: LeaveRecord[]; annualLeaveDays: number; startDate: string; onAdd: (r: LeaveRecord) => void; onDelete: (id: string) => void }) {
   const balance = calculateLeaveBalance({ ...emptyWorkLedgerData().profile, annualLeaveDays, startDate }, records);
