@@ -105,12 +105,8 @@ export async function saveToGoogleDrive(
   const content = JSON.stringify({ ...data, updatedAt: new Date().toISOString() });
 
   if (existing) {
-    await driveRequest(accessToken, `/files/${existing.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({}),
-    });
     const response = await fetch(
-      `${DRIVE_API}/files/${existing.id}?uploadType=media`,
+      `https://www.googleapis.com/upload/drive/v3/files/${existing.id}?uploadType=media`,
       {
         method: "PATCH",
         headers: {
@@ -136,7 +132,7 @@ export async function saveToGoogleDrive(
     `--${boundary}--`;
 
   const response = await fetch(
-    `${DRIVE_API}/files?uploadType=multipart&fields=id`,
+    `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id`,
     {
       method: "POST",
       headers: {
