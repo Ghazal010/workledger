@@ -46,8 +46,8 @@ export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
   if (saved.schemaVersion !== undefined && saved.schemaVersion !== 1) {
     throw new Error("This WorkLedger backup uses a newer or unsupported format. It has been left untouched to prevent data loss.");
   }
-  const requiredLists = [saved.attendance, saved.salaries, saved.leaves, saved.expenses];
-  if (!saved.profile || typeof saved.profile !== "object" || requiredLists.some((list) => !Array.isArray(list))) {
+  if (!saved.profile || typeof saved.profile !== "object" || !Array.isArray(saved.attendance) ||
+      !Array.isArray(saved.salaries) || !Array.isArray(saved.leaves) || !Array.isArray(saved.expenses)) {
     throw new Error("The saved WorkLedger file has an unrecognised format. It has not been overwritten.");
   }
   const optionalLists = [saved.overtime, saved.bonuses];
@@ -64,10 +64,10 @@ export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
     ...saved,
     schemaVersion: 1,
     profile: { ...emptyWorkLedgerData().profile, ...saved.profile },
-    attendance: saved.attendance!,
-    salaries: saved.salaries!,
-    leaves: saved.leaves!,
-    expenses: saved.expenses!,
+    attendance: saved.attendance,
+    salaries: saved.salaries,
+    leaves: saved.leaves,
+    expenses: saved.expenses,
     overtime: saved.overtime ?? [],
     bonuses: saved.bonuses ?? [],
   };
