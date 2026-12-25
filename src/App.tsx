@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, ShieldCheck, Wallet } from "lucide-react";
-import { emptyWorkLedgerData, type WorkLedgerData } from "./types";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, Plus, ShieldCheck, Trash2, Wallet } from "lucide-react";
+import { emptyWorkLedgerData, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type WorkLedgerData } from "./types";
 import { loadFromGoogleDrive, saveToGoogleDrive } from "./googleDrive";
 
 declare global {
@@ -12,7 +12,7 @@ declare global {
             client_id: string;
             scope: string;
             callback: (response: { access_token?: string; error?: string }) => void;
-          }) => { requestAccessToken: () => void };
+          }) => { requestAccessToken: (options?: { prompt?: string }) => void };
           revoke: (token: string, callback?: () => void) => void;
         };
       };
@@ -21,15 +21,18 @@ declare global {
 }
 
 type GoogleUser = { name: string; email: string; picture?: string };
-
+type Section = "overview" | "attendance" | "salary" | "leave" | "expenses";
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 const DRIVE_SCOPE = "openid email profile https://www.googleapis.com/auth/drive.file";
+const today = () => new Date().toISOString().slice(0, 10);
+const makeId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function loadGoogleScript(): Promise<void> {
   if (window.google?.accounts?.oauth2) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>("#google-identity-script");
     if (existing) {
+      if (existing.dataset.loaded === "true") { resolve(); return; }
       existing.addEventListener("load", () => resolve(), { once: true });
       existing.addEventListener("error", () => reject(new Error("Google sign-in could not load.")), { once: true });
       return;
@@ -39,27 +42,22 @@ function loadGoogleScript(): Promise<void> {
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
+    script.onload = () => { script.dataset.loaded = "true"; resolve(); };
     script.onerror = () => reject(new Error("Google sign-in could not load."));
     document.head.appendChild(script);
   });
 }
 
 async function getGoogleUser(accessToken: string): Promise<GoogleUser> {
-  const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: `Bearer ${accessToken}` } });
   if (!response.ok) throw new Error("Google account details could not be read.");
   const user = await response.json();
   return { name: user.name ?? "Google user", email: user.email, picture: user.picture };
 }
 
-function formatMoney(value: number, currency = "PKR") {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(value || 0);
+function money(value: number, currency = "PKR") {
+  try { return new Intl.NumberFormat("en-PK", { style: "currency", currency, maximumFractionDigits: 0 }).format(value || 0); }
+  catch { return `${currency} ${(value || 0).toLocaleString()}`; }
 }
 
 export default function App() {
@@ -69,197 +67,121 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Your records belong to you. Sign in to connect your Google Drive.");
   const [hasDriveFile, setHasDriveFile] = useState(false);
+  const [section, setSection] = useState<Section>("overview");
 
-  useEffect(() => {
-    document.title = "WorkLedger";
-  }, []);
+  useEffect(() => { document.title = "WorkLedger"; }, []);
 
-  const totalReceived = useMemo(
-    () => data.salaries.reduce((sum, item) => sum + item.receivedAmount, 0),
-    [data.salaries],
-  );
+  const totalReceived = useMemo(() => data.salaries.reduce((sum, item) => sum + item.receivedAmount, 0), [data.salaries]);
+  const totalExpenses = useMemo(() => data.expenses.reduce((sum, item) => sum + item.amount, 0), [data.expenses]);
+  const approvedLeave = useMemo(() => data.leaves.filter((item) => item.status === "approved").reduce((sum, item) => sum + item.days, 0), [data.leaves]);
 
   async function signIn() {
-    if (!CLIENT_ID) {
-      setMessage("Google sign-in setup is not finished yet. The app needs its Google OAuth Client ID.");
-      return;
-    }
-    setBusy(true);
-    setMessage("Connecting securely to Google…");
+    if (!CLIENT_ID) { setMessage("Google sign-in setup is not finished yet. The app needs its Google OAuth Client ID."); return; }
+    setBusy(true); setMessage("Connecting securely to Google…");
     try {
       await loadGoogleScript();
       const oauth = window.google?.accounts?.oauth2;
       if (!oauth) throw new Error("Google sign-in is unavailable.");
       const client = oauth.initTokenClient({
-        client_id: CLIENT_ID,
-        scope: DRIVE_SCOPE,
+        client_id: CLIENT_ID, scope: DRIVE_SCOPE,
         callback: async (response) => {
-          if (response.error || !response.access_token) {
-            setBusy(false);
-            setMessage("Google sign-in was not completed. Please try again.");
-            return;
-          }
+          if (response.error || !response.access_token) { setBusy(false); setMessage("Google sign-in was not completed. Please try again."); return; }
           try {
-            const profile = await getGoogleUser(response.access_token);
-            const savedData = await loadFromGoogleDrive(response.access_token);
-            setAccessToken(response.access_token);
-            setUser(profile);
-            setData(savedData ?? emptyWorkLedgerData());
-            setHasDriveFile(Boolean(savedData));
-            setMessage(savedData
-              ? "Your WorkLedger records are connected to your Google Drive."
-              : "Your private WorkLedger folder is ready. Add your first records.");
-          } catch (error) {
-            setMessage(error instanceof Error ? error.message : "Could not connect to Google Drive.");
-          } finally {
-            setBusy(false);
-          }
+            const [profile, savedData] = await Promise.all([getGoogleUser(response.access_token), loadFromGoogleDrive(response.access_token)]);
+            setAccessToken(response.access_token); setUser(profile); setData(savedData ?? emptyWorkLedgerData()); setHasDriveFile(Boolean(savedData));
+            setMessage(savedData ? "Your WorkLedger records are connected to your Google Drive." : "Your private WorkLedger folder is ready. Add your first records.");
+          } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect to Google Drive."); }
+          finally { setBusy(false); }
         },
       });
-      client.requestAccessToken();
-    } catch (error) {
-      setBusy(false);
-      setMessage(error instanceof Error ? error.message : "Google sign-in failed.");
-    }
+      client.requestAccessToken({ prompt: "select_account" });
+    } catch (error) { setBusy(false); setMessage(error instanceof Error ? error.message : "Google sign-in failed."); }
   }
 
   async function saveRecords() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
     setBusy(true);
-    try {
-      await saveToGoogleDrive(accessToken, data);
-      setHasDriveFile(true);
-      setMessage("Saved to your Google Drive.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not save your records.");
-    } finally {
-      setBusy(false);
-    }
+    try { await saveToGoogleDrive(accessToken, data); setHasDriveFile(true); setMessage(`Saved to your Google Drive at ${new Date().toLocaleTimeString()}.`); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not save your records."); }
+    finally { setBusy(false); }
   }
 
   function signOut() {
-    if (accessToken) {
-      window.google?.accounts?.oauth2?.revoke(accessToken);
-    }
-    setAccessToken(null);
-    setUser(null);
-    setData(emptyWorkLedgerData());
-    setHasDriveFile(false);
+    if (accessToken) window.google?.accounts?.oauth2?.revoke(accessToken);
+    setAccessToken(null); setUser(null); setData(emptyWorkLedgerData()); setHasDriveFile(false); setSection("overview");
     setMessage("Signed out. Your saved records remain in your Google Drive.");
   }
 
-  function updateProfile<K extends keyof WorkLedgerData["profile"]>(
-    key: K,
-    value: WorkLedgerData["profile"][K],
-  ) {
-    setData((current) => ({
-      ...current,
-      profile: { ...current.profile, [key]: value },
-    }));
+  function updateProfile<K extends keyof WorkLedgerData["profile"]>(key: K, value: WorkLedgerData["profile"][K]) {
+    setData((current) => ({ ...current, profile: { ...current.profile, [key]: value } }));
   }
-
   function exportJson() {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "workledger-backup.json";
-    link.click();
-    URL.revokeObjectURL(url);
+    const url = URL.createObjectURL(blob); const link = document.createElement("a");
+    link.href = url; link.download = "workledger-backup.json"; link.click(); URL.revokeObjectURL(url);
+  }
+  function addRecord<K extends "attendance" | "salaries" | "leaves" | "expenses">(key: K, record: WorkLedgerData[K][number]) {
+    setData((current) => ({ ...current, [key]: [...current[key], record] }));
+  }
+  function removeRecord<K extends "attendance" | "salaries" | "leaves" | "expenses">(key: K, id: string) {
+    setData((current) => ({ ...current, [key]: current[key].filter((record) => record.id !== id) }));
   }
 
-  return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="WorkLedger home">
-          <span className="brand-mark"><BriefcaseBusiness size={19} /></span>
-          <span>workledger<span className="brand-period">.</span></span>
-        </a>
-        {user ? (
-          <div className="account-chip">
-            {user.picture ? <img src={user.picture} alt="" /> : <span className="avatar-fallback">{user.name[0]}</span>}
-            <span className="account-email">{user.email}</span>
-            <button className="icon-button" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button>
-          </div>
-        ) : (
-          <span className="private-label"><LockKeyhole size={14} /> Private by design</span>
-        )}
-      </header>
+  const nav: { id: Section; label: string; icon: typeof CalendarDays }[] = [
+    { id: "overview", label: "Overview", icon: BriefcaseBusiness }, { id: "attendance", label: "Attendance", icon: CalendarDays },
+    { id: "salary", label: "Salary", icon: CircleDollarSign }, { id: "leave", label: "Leave", icon: FileText }, { id: "expenses", label: "Expenses", icon: Wallet },
+  ];
 
-      <section className="hero">
-        <div className="hero-copy">
-          <span className="eyebrow">YOUR WORK. YOUR RECORDS. YOURS.</span>
-          <h1>A clearer picture of<br /><em>your working life.</em></h1>
-          <p>Keep salary, attendance, leave and expenses in one calm, organised place. Your records live in your own Google Drive.</p>
-          {!user ? (
-            <button className="primary-button" onClick={signIn} disabled={busy}>
-              <LogIn size={18} /> {busy ? "Connecting…" : "Continue with Google"}
-            </button>
-          ) : (
-            <button className="primary-button" onClick={saveRecords} disabled={busy}>
-              <Cloud size={18} /> {busy ? "Saving…" : "Save to my Google Drive"}
-            </button>
-          )}
-          <div className="trust-line"><ShieldCheck size={15} /> Your Drive. Your account. Your records.</div>
-        </div>
-        <div className="hero-art" aria-hidden="true">
-          <div className="orbit orbit-one" /><div className="orbit orbit-two" />
-          <div className="paper-card">
-            <div className="paper-top"><span>MONTHLY OVERVIEW</span><span className="paper-dot" /></div>
-            <div className="paper-amount">Rs 45,000</div>
-            <div className="paper-sub">Monthly salary</div>
-            <div className="paper-line"><span /><span /></div>
-            <div className="paper-foot"><span>Attendance</span><strong>On track</strong></div>
-          </div>
-          <div className="floating-tag"><CalendarDays size={16} /> Every detail, in place</div>
-          <div className="floating-coin"><CircleDollarSign size={25} /></div>
-        </div>
-      </section>
+  return <main className="app-shell">
+    <header className="topbar">
+      <a className="brand" href="/" aria-label="WorkLedger home"><span className="brand-mark"><BriefcaseBusiness size={19} /></span><span>workledger<span className="brand-period">.</span></span></a>
+      {user ? <div className="account-chip">{user.picture ? <img src={user.picture} alt="" /> : <span className="avatar-fallback">{user.name[0]}</span>}<span className="account-email">{user.email}</span><button className="icon-button" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut size={17} /></button></div> : <span className="private-label"><LockKeyhole size={14} /> Private by design</span>}
+    </header>
 
-      <section className="status-strip" aria-live="polite">
-        <span className={accessToken ? "status-dot connected" : "status-dot"} />
-        <span>{message}</span>
-      </section>
+    {!user ? <><section className="hero"><div className="hero-copy"><span className="eyebrow">YOUR WORK. YOUR RECORDS. YOURS.</span><h1>A clearer picture of<br /><em>your working life.</em></h1><p>Keep salary, attendance, leave and expenses in one calm, organised place. Your records live in your own Google Drive.</p><button className="primary-button" onClick={signIn} disabled={busy}><LogIn size={18} /> {busy ? "Connecting…" : "Continue with Google"}</button><div className="trust-line"><ShieldCheck size={15} /> Your Drive. Your account. Your records.</div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="paper-card"><div className="paper-top"><span>MONTHLY OVERVIEW</span><span className="paper-dot" /></div><div className="paper-amount">Rs 45,000</div><div className="paper-sub">Monthly salary</div><div className="paper-line"><span /><span /></div><div className="paper-foot"><span>Attendance</span><strong>On track</strong></div></div><div className="floating-tag"><CalendarDays size={16} /> Every detail, in place</div><div className="floating-coin"><CircleDollarSign size={25} /></div></div></section><section className="feature-section"><div className="section-heading"><div><span className="eyebrow">ONE PLACE, LESS PAPERWORK</span><h2>Everything that adds up.</h2></div></div><div className="feature-grid"><Feature icon={CalendarDays} title="Attendance" text="Track workdays, hours and overtime." /><Feature icon={Wallet} title="Salary" text="Record payments, deductions and bonuses." /><Feature icon={BriefcaseBusiness} title="Leave" text="Keep an eye on leave and balances." /><Feature icon={FileText} title="Expenses" text="Understand where work-related money goes." /></div></section></> : <section className="workspace">
+      <div className="section-heading"><div><span className="eyebrow">YOUR SPACE</span><h2>Welcome, {user.name.split(" ")[0]}.</h2></div><span className="drive-status"><Cloud size={15} /> {hasDriveFile ? "Drive synced" : "Drive connected"}</span></div>
+      <nav className="section-nav" aria-label="WorkLedger sections">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? "nav-tab active" : "nav-tab"} onClick={() => setSection(id)}><Icon size={16} />{label}</button>)}</nav>
+      {section === "overview" && <><div className="summary-grid"><Summary icon={Wallet} label="Monthly salary" value={money(data.profile.monthlySalary, data.profile.currency)} note="From your employment profile" /><Summary icon={CircleDollarSign} label="Total received" value={money(totalReceived, data.profile.currency)} note="Recorded salary payments" /><Summary icon={CalendarDays} label="Attendance entries" value={String(data.attendance.length)} note="Days recorded" /><Summary icon={FileText} label="Approved leave" value={`${approvedLeave} days`} note="Across approved requests" /></div>
+        <div className="profile-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR DETAILS</span><h3>Employment profile</h3></div><button className="text-button" onClick={exportJson}><ArrowDownToLine size={16} /> Export backup</button></div><div className="profile-form">
+          <label>Employer<input value={data.profile.employer} onChange={(e) => updateProfile("employer", e.target.value)} placeholder="Company name" /></label>
+          <label>Job title<input value={data.profile.position} onChange={(e) => updateProfile("position", e.target.value)} placeholder="Your role" /></label>
+          <label>Start date<input type="date" value={data.profile.startDate} onChange={(e) => updateProfile("startDate", e.target.value)} /></label>
+          <label>Monthly salary<input type="number" min="0" value={data.profile.monthlySalary || ""} onChange={(e) => updateProfile("monthlySalary", Number(e.target.value))} placeholder="Monthly amount" /></label>
+          <label>Weekly hours<input type="number" min="0" value={data.profile.weeklyHours || ""} onChange={(e) => updateProfile("weeklyHours", Number(e.target.value))} placeholder="e.g. 20" /></label>
+          <label>Annual leave days<input type="number" min="0" value={data.profile.annualLeaveDays || ""} onChange={(e) => updateProfile("annualLeaveDays", Number(e.target.value))} placeholder="e.g. 10" /></label>
+        </div><p className="panel-note">Changes stay in this session until you save them to Google Drive. Export a JSON backup whenever you need a separate copy.</p><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={17} /> {busy ? "Saving…" : "Save all records"}</button></div>
+        <div className="summary-grid secondary-summary"><Summary icon={Wallet} label="Recorded expenses" value={money(totalExpenses, data.profile.currency)} note="All expense entries" /><Summary icon={CalendarDays} label="Salary records" value={String(data.salaries.length)} note="Payment entries" /><Summary icon={FileText} label="Leave requests" value={String(data.leaves.length)} note="All statuses" /><Summary icon={BriefcaseBusiness} label="Workdays logged" value={String(data.attendance.length)} note="Attendance entries" /></div>
+      </>}
+      {section === "attendance" && <AttendanceSection records={data.attendance} onAdd={(r) => addRecord("attendance", r)} onDelete={(id) => removeRecord("attendance", id)} />}
+      {section === "salary" && <SalarySection records={data.salaries} currency={data.profile.currency} onAdd={(r) => addRecord("salaries", r)} onDelete={(id) => removeRecord("salaries", id)} />}
+      {section === "leave" && <LeaveSection records={data.leaves} onAdd={(r) => addRecord("leaves", r)} onDelete={(id) => removeRecord("leaves", id)} />}
+      {section === "expenses" && <ExpenseSection records={data.expenses} currency={data.profile.currency} onAdd={(r) => addRecord("expenses", r)} onDelete={(id) => removeRecord("expenses", id)} />}
+      <div className="save-bar"><span><Cloud size={15} /> {hasDriveFile ? "Your Drive copy is available" : "Connect your private Drive copy"}</span><button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={16} />{busy ? "Saving…" : "Save to Google Drive"}</button></div>
+    </section>}
+    <section className="status-strip" aria-live="polite"><span className={accessToken ? "status-dot connected" : "status-dot"} /><span>{message}</span></section>
+    <footer><span>workledger<span className="brand-period">.</span></span><span>Built for a more organised working life.</span></footer>
+  </main>;
+}
 
-      {user && (
-        <section className="workspace">
-          <div className="section-heading">
-            <div><span className="eyebrow">YOUR SPACE</span><h2>Welcome, {user.name.split(" ")[0]}.</h2></div>
-            <span className="drive-status"><Cloud size={15} /> {hasDriveFile ? "Drive synced" : "Drive connected"}</span>
-          </div>
-          <div className="summary-grid">
-            <article className="summary-card"><span className="summary-icon"><Wallet size={18} /></span><span className="summary-label">Monthly salary</span><strong>{formatMoney(data.profile.monthlySalary, data.profile.currency)}</strong><small>From your employment profile</small></article>
-            <article className="summary-card"><span className="summary-icon"><CircleDollarSign size={18} /></span><span className="summary-label">Total received</span><strong>{formatMoney(totalReceived, data.profile.currency)}</strong><small>Across recorded salary payments</small></article>
-            <article className="summary-card"><span className="summary-icon"><CalendarDays size={18} /></span><span className="summary-label">Attendance entries</span><strong>{data.attendance.length}</strong><small>Days recorded</small></article>
-            <article className="summary-card"><span className="summary-icon"><FileText size={18} /></span><span className="summary-label">Leave entries</span><strong>{data.leaves.length}</strong><small>Requests and approved leave</small></article>
-          </div>
-          <div className="profile-panel">
-            <div className="panel-heading"><div><span className="eyebrow">GETTING STARTED</span><h3>Employment profile</h3></div><button className="text-button" onClick={exportJson}><ArrowDownToLine size={16} /> Export backup</button></div>
-            <div className="profile-form">
-              <label>Employer<input value={data.profile.employer} onChange={(event) => updateProfile("employer", event.target.value)} placeholder="Company name" /></label>
-              <label>Job title<input value={data.profile.position} onChange={(event) => updateProfile("position", event.target.value)} placeholder="Your role" /></label>
-              <label>Start date<input type="date" value={data.profile.startDate} onChange={(event) => updateProfile("startDate", event.target.value)} /></label>
-              <label>Monthly salary<input type="number" min="0" value={data.profile.monthlySalary || ""} onChange={(event) => updateProfile("monthlySalary", Number(event.target.value))} placeholder="45000" /></label>
-              <label>Weekly hours<input type="number" min="0" value={data.profile.weeklyHours || ""} onChange={(event) => updateProfile("weeklyHours", Number(event.target.value))} placeholder="20" /></label>
-              <label>Annual leave days<input type="number" min="0" value={data.profile.annualLeaveDays || ""} onChange={(event) => updateProfile("annualLeaveDays", Number(event.target.value))} placeholder="10" /></label>
-            </div>
-            <p className="panel-note">These details are a starting point. You can change them at any time. Nothing is saved until you choose “Save to my Google Drive”.</p>
-            <button className="primary-button save-button" onClick={saveRecords} disabled={busy}><Cloud size={17} /> {busy ? "Saving…" : "Save my profile"}</button>
-          </div>
-        </section>
-      )}
-
-      <section className="feature-section">
-        <div className="section-heading"><div><span className="eyebrow">ONE PLACE, LESS PAPERWORK</span><h2>Everything that adds up.</h2></div></div>
-        <div className="feature-grid">
-          <div className="feature-card"><CalendarDays /><h3>Attendance</h3><p>Track workdays, hours and overtime.</p></div>
-          <div className="feature-card"><Wallet /><h3>Salary</h3><p>Record payments, deductions and bonuses.</p></div>
-          <div className="feature-card"><BriefcaseBusiness /><h3>Leave</h3><p>Keep an eye on leave and balances.</p></div>
-          <div className="feature-card"><FileText /><h3>Documents</h3><p>Keep important work files together.</p></div>
-        </div>
-      </section>
-
-      <footer><span>workledger<span className="brand-period">.</span></span><span>Built for a more organised working life.</span></footer>
-    </main>
-  );
+function Feature({ icon: Icon, title, text }: { icon: typeof CalendarDays; title: string; text: string }) { return <div className="feature-card"><Icon /><h3>{title}</h3><p>{text}</p></div>; }
+function Summary({ icon: Icon, label, value, note }: { icon: typeof CalendarDays; label: string; value: string; note: string }) { return <article className="summary-card"><span className="summary-icon"><Icon size={18} /></span><span className="summary-label">{label}</span><strong>{value}</strong><small>{note}</small></article>; }
+function Panel({ title, description, children }: { title: string; description: string; children: React.ReactNode }) { return <div className="profile-panel record-panel"><div className="panel-heading"><div><span className="eyebrow">RECORDS</span><h3>{title}</h3><p className="panel-description">{description}</p></div></div>{children}</div>; }
+function RecordRows({ headers, rows, onDelete }: { headers: string[]; rows: (string | number)[][]; onDelete: (id: string) => void }) {
+  return <div className="table-wrap"><table><thead><tr>{headers.map((h) => <th key={h}>{h}</th>)}<th /></tr></thead><tbody>{rows.length ? rows.map((row) => <tr key={String(row[0])}>{row.slice(1).map((cell, i) => <td key={i}>{cell}</td>)}<td><button className="delete-button" onClick={() => onDelete(String(row[0]))} aria-label="Delete record"><Trash2 size={15} /></button></td></tr>) : <tr><td colSpan={headers.length + 1} className="empty-row">No records yet. Add your first entry above.</td></tr>}</tbody></table></div>;
+}
+function AttendanceSection({ records, onAdd, onDelete }: { records: AttendanceRecord[]; onAdd: (r: AttendanceRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), startTime: String(f.get("start")), endTime: String(f.get("end")), breakMinutes: Number(f.get("break") || 0), notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
+  return <Panel title="Attendance" description="Log your working days, hours and notes."><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Start time<input name="start" type="time" required /></label><label>End time<input name="end" type="time" required /></label><label>Break (minutes)<input name="break" type="number" min="0" defaultValue="0" /></label><label className="wide-field">Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add attendance</button></form><RecordRows headers={["Date","Start","End","Break","Notes"]} rows={records.map((r) => [r.id,r.date,r.startTime,r.endTime,`${r.breakMinutes} min`,r.notes || ""]) } onDelete={onDelete} /></Panel>;
+}
+function SalarySection({ records, currency, onAdd, onDelete }: { records: SalaryRecord[]; currency: string; onAdd: (r: SalaryRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), month: String(f.get("month")), expectedAmount: Number(f.get("expected")), receivedAmount: Number(f.get("received")), receivedDate: String(f.get("date") || ""), deductions: Number(f.get("deductions") || 0), notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
+  return <Panel title="Salary payments" description="Compare expected salary with what actually arrived."><form className="record-form" onSubmit={submit}><label>Salary month<input name="month" type="month" required /></label><label>Expected amount<input name="expected" type="number" min="0" step="0.01" required /></label><label>Received amount<input name="received" type="number" min="0" step="0.01" required /></label><label>Payment date<input name="date" type="date" /></label><label>Deductions<input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label><label>Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add payment</button></form><RecordRows headers={["Month","Expected","Received","Paid on","Deductions","Notes"]} rows={records.map((r) => [r.id,r.month,money(r.expectedAmount,currency),money(r.receivedAmount,currency),r.receivedDate || "Not set",money(r.deductions,currency),r.notes || ""]) } onDelete={onDelete} /></Panel>;
+}
+function LeaveSection({ records, onAdd, onDelete }: { records: LeaveRecord[]; onAdd: (r: LeaveRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), type: String(f.get("type")) as LeaveRecord["type"], days: Number(f.get("days")), status: String(f.get("status")) as LeaveRecord["status"], notes: String(f.get("notes") || "") }); e.currentTarget.reset(); }
+  return <Panel title="Leave tracker" description="Keep requests, approvals and leave days in one place."><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Leave type<select name="type"><option value="annual">Annual</option><option value="sick">Sick</option><option value="compassionate">Compassionate</option><option value="unpaid">Unpaid</option><option value="other">Other</option></select></label><label>Days<input name="days" type="number" min="0.5" step="0.5" defaultValue="1" required /></label><label>Status<select name="status"><option value="requested">Requested</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label><label className="wide-field">Notes<input name="notes" placeholder="Optional note" /></label><button className="primary-button save-button"><Plus size={16} /> Add leave</button></form><RecordRows headers={["Date","Type","Days","Status","Notes"]} rows={records.map((r) => [r.id,r.date,r.type,r.days,r.status,r.notes || ""]) } onDelete={onDelete} /></Panel>;
+}
+function ExpenseSection({ records, currency, onAdd, onDelete }: { records: ExpenseRecord[]; currency: string; onAdd: (r: ExpenseRecord) => void; onDelete: (id: string) => void }) {
+  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const f = new FormData(e.currentTarget); onAdd({ id: makeId(), date: String(f.get("date")), category: String(f.get("category")), amount: Number(f.get("amount")), description: String(f.get("description") || "") }); e.currentTarget.reset(); }
+  return <Panel title="Work expenses" description="Record work-related spending and keep a running total."><form className="record-form" onSubmit={submit}><label>Date<input name="date" type="date" defaultValue={today()} required /></label><label>Category<select name="category"><option>Travel</option><option>Meals</option><option>Internet</option><option>Equipment</option><option>Training</option><option>Other</option></select></label><label>Amount<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>Description<input name="description" placeholder="What was this for?" /></label><button className="primary-button save-button"><Plus size={16} /> Add expense</button></form><RecordRows headers={["Date","Category","Amount","Description"]} rows={records.map((r) => [r.id,r.date,r.category,money(r.amount,currency),r.description || ""]) } onDelete={onDelete} /></Panel>;
 }
