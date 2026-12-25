@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, BriefcaseBusiness, CalendarDays, CircleDollarSign, Cloud, FileText, LockKeyhole, LogIn, LogOut, Plus, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { emptyWorkLedgerData, calculateWorkedHours, calculateLeaveBalance, calculateMonthlySalary, type AttendanceRecord, type ExpenseRecord, type LeaveRecord, type SalaryRecord, type OvertimeRecord, type BonusRecord, type WorkLedgerData } from "./types";
-import { loadFromGoogleDrive, saveToGoogleDrive } from "./googleDrive";
+import { loadFromGoogleDrive, saveToGoogleDrive, validateWorkLedgerBackup } from "./googleDrive";
 import { deleteWorkDocument, listWorkDocuments, uploadWorkDocument, type WorkDocument } from "./driveDocuments";
 
 declare global {
@@ -200,6 +200,19 @@ export default function App() {
     const url = URL.createObjectURL(blob); const link = document.createElement("a");
     link.href = url; link.download = "workledger-backup.json"; link.click(); URL.revokeObjectURL(url);
   }
+  async function importJson(file?: File) {
+    if (!file || !accessToken) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const restored = validateWorkLedgerBackup(parsed);
+      if (!window.confirm("Replace your current WorkLedger records with this backup? The restored records will then sync to your Google Drive.")) return;
+      latestDataRef.current = restored;
+      setData(restored);
+      setMessage("Backup loaded. WorkLedger will save the restored records to your Google Drive shortly.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "This backup file could not be restored. Your current records are unchanged.");
+    }
+  }
   function exportReport() {
     const lines = [
       ["Category","Date / Period","Description","Amount / Hours","Status"],
@@ -239,7 +252,7 @@ export default function App() {
       <div className="section-heading"><div><span className="eyebrow">YOUR SPACE</span><h2>Welcome, {user.name.split(" ")[0]}.</h2></div><span className="drive-status"><Cloud size={15} /> {hasDriveFile ? "Drive synced" : "Drive connected"}</span></div>
       <nav className="section-nav" aria-label="WorkLedger sections">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? "nav-tab active" : "nav-tab"} onClick={() => setSection(id)}><Icon size={16} />{label}</button>)}</nav>
       {section === "overview" && <><MonthlySummary data={data} currency={data.profile.currency} /><div className="summary-grid"><Summary icon={Wallet} label="Monthly salary" value={money(data.profile.monthlySalary, data.profile.currency)} note="From your employment profile" /><Summary icon={CircleDollarSign} label="Total received" value={money(totalReceived, data.profile.currency)} note="Recorded salary payments" /><Summary icon={CalendarDays} label="Attendance entries" value={String(data.attendance.length)} note="Days recorded" /><Summary icon={FileText} label="Approved leave" value={`${approvedLeave} days`} note="Across approved requests" /></div>
-        <div className="profile-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR DETAILS</span><h3>Employment profile</h3></div><button className="text-button" onClick={exportJson}><ArrowDownToLine size={16} /> Export backup</button></div><div className="profile-form">
+        <div className="profile-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR DETAILS</span><h3>Employment profile</h3></div><div className="backup-actions"><button className="text-button" onClick={exportJson}><ArrowDownToLine size={16} /> Export backup</button><label className="text-button"><input type="file" accept="application/json,.json" onChange={(e) => { void importJson(e.target.files?.[0]); e.currentTarget.value = ""; }} /> Import backup</label></div></div><div className="profile-form">
           <label>Employer<input value={data.profile.employer} onChange={(e) => updateProfile("employer", e.target.value)} placeholder="Company name" /></label>
           <label>Job title<input value={data.profile.position} onChange={(e) => updateProfile("position", e.target.value)} placeholder="Your role" /></label>
           <label>Start date<input type="date" value={data.profile.startDate} onChange={(e) => updateProfile("startDate", e.target.value)} /></label>
