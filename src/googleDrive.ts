@@ -41,36 +41,42 @@ async function getOrCreateFolder(accessToken: string): Promise<string> {
 }
 
 export function validateWorkLedgerBackup(value: unknown): WorkLedgerData {
-  if (!value || typeof value !== "object") throw new Error("The saved WorkLedger file is not valid. Your original Drive file has been left untouched.");
+  const invalid = () => new Error("This WorkLedger backup contains invalid or incomplete data. Your current records have been left untouched.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const saved = value as Partial<WorkLedgerData>;
   if (saved.schemaVersion !== undefined && saved.schemaVersion !== 1) {
     throw new Error("This WorkLedger backup uses a newer or unsupported format. It has been left untouched to prevent data loss.");
   }
-  if (!saved.profile || typeof saved.profile !== "object" || !Array.isArray(saved.attendance) ||
-      !Array.isArray(saved.salaries) || !Array.isArray(saved.leaves) || !Array.isArray(saved.expenses)) {
-    throw new Error("The saved WorkLedger file has an unrecognised format. It has not been overwritten.");
-  }
-  const optionalLists = [saved.overtime, saved.bonuses];
-  if (optionalLists.some((list) => list !== undefined && !Array.isArray(list))) {
-    throw new Error("The saved WorkLedger file contains an invalid record list. It has not been overwritten.");
-  }
-  const allRecords = [...saved.attendance, ...saved.salaries, ...saved.leaves, ...saved.expenses,
-    ...(saved.overtime ?? []), ...(saved.bonuses ?? [])];
-  if (allRecords.some((record) => !record || typeof record !== "object" || typeof record.id !== "string" || !record.id)) {
-    throw new Error("The saved WorkLedger file contains an invalid record. It has not been overwritten.");
-  }
-  return {
-    ...emptyWorkLedgerData(),
-    ...saved,
-    schemaVersion: 1,
-    profile: { ...emptyWorkLedgerData().profile, ...saved.profile },
-    attendance: saved.attendance,
-    salaries: saved.salaries,
-    leaves: saved.leaves,
-    expenses: saved.expenses,
-    overtime: saved.overtime ?? [],
-    bonuses: saved.bonuses ?? [],
-  };
+  const isObject = (item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item));
+  const isText = (item: unknown) => typeof item === "string";
+  const isNumber = (item: unknown) => typeof item === "number" && Number.isFinite(item);
+  const hasId = (item: unknown): item is Record<string, unknown> => isObject(item) && isText(item.id) && item.id.length > 0;
+  if (!isObject(saved.profile) || !Array.isArray(saved.attendance) || !Array.isArray(saved.salaries) ||
+      !Array.isArray(saved.leaves) || !Array.isArray(saved.expenses) ||
+      (saved.overtime !== undefined && !Array.isArray(saved.overtime)) ||
+      (saved.bonuses !== undefined && !Array.isArray(saved.bonuses))) throw invalid();
+
+  const defaults = emptyWorkLedgerData().profile;
+  const profile = { ...defaults, ...saved.profile };
+  if (!isText(profile.employer) || !isText(profile.position) || !isText(profile.startDate) ||
+      !isText(profile.currency) || !isNumber(profile.monthlySalary) || !isNumber(profile.weeklyHours) ||
+      !isNumber(profile.dailyHours) || !isNumber(profile.probationMonths) || !isNumber(profile.annualLeaveDays) ||
+      !isNumber(profile.annualBonusMaximum) || !Array.isArray(profile.workDays) || !profile.workDays.every(isText)) throw invalid();
+
+  const attendance = saved.attendance;
+  const salaries = saved.salaries;
+  const leaves = saved.leaves;
+  const expenses = saved.expenses;
+  const overtime = saved.overtime ?? [];
+  const bonuses = saved.bonuses ?? [];
+  if (!attendance.every((r) => hasId(r) && isText(r.date) && isText(r.startTime) && isText(r.endTime) && isNumber(r.breakMinutes) && isText(r.notes)) ||
+      !salaries.every((r) => hasId(r) && isText(r.month) && isNumber(r.expectedAmount) && isNumber(r.receivedAmount) && isText(r.receivedDate) && isNumber(r.deductions) && isText(r.notes)) ||
+      !leaves.every((r) => hasId(r) && isText(r.date) && ["annual","sick","compassionate","unpaid","other"].includes(String(r.type)) && isNumber(r.days) && ["requested","approved","rejected"].includes(String(r.status)) && isText(r.notes)) ||
+      !expenses.every((r) => hasId(r) && isText(r.date) && isText(r.category) && isNumber(r.amount) && isText(r.description)) ||
+      !overtime.every((r) => hasId(r) && isText(r.date) && isNumber(r.hours) && isNumber(r.rate) && typeof r.paid === "boolean" && isText(r.notes)) ||
+      !bonuses.every((r) => hasId(r) && isText(r.date) && isText(r.type) && isNumber(r.amount) && ["expected","received","not-earned"].includes(String(r.status)) && isText(r.notes))) throw invalid();
+
+  return { ...emptyWorkLedgerData(), ...saved, schemaVersion: 1, profile, attendance, salaries, leaves, expenses, overtime, bonuses };
 }
 
 export async function loadFromGoogleDrive(accessToken: string): Promise<WorkLedgerData | null> {
