@@ -93,3 +93,10 @@ tbody tr:last-child td{border-bottom:0}
 .secondary-summary{margin-top:15px}
 @media(max-width:760px){.section-nav{margin-left:-2px;margin-right:-2px}.nav-tab{padding:10px 12px}.record-form{grid-template-columns:repeat(2,minmax(0,1fr))}.record-form .wide-field{grid-column:span 2}.save-bar{align-items:flex-start;flex-direction:column}}
 @media(max-width:480px){.record-form{grid-template-columns:1fr}.record-form .wide-field{grid-column:span 1}.record-form .primary-button{width:100%}.panel-heading{align-items:flex-start}.save-bar .primary-button{width:100%}}
+
+.mini-stats{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.mini-stats span{padding:12px 15px;border:1px solid #e9edf2;border-radius:9px;background:#f8fafb;color:#7d8999;font-size:11px}
+.mini-stats strong{margin-right:5px;color:#24384d;font:700 16px Manrope,sans-serif}
+.report-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 20px}
+.report-grid .summary-card{min-width:0}
+@media(max-width:480px){.report-grid{grid-template-columns:1fr}}
