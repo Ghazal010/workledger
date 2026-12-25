@@ -51,9 +51,12 @@ function loadGoogleScript(): Promise<void> {
 
 async function getGoogleUser(accessToken: string): Promise<GoogleUser> {
   const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!response.ok) throw new Error("Google account details could not be read.");
-  const user = await response.json();
-  return { name: user.name ?? "Google user", email: user.email, picture: user.picture };
+  if (!response.ok) throw new Error("Google account details could not be read. Please sign in again.");
+  const user = await response.json() as { name?: string; email?: string; email_verified?: boolean; picture?: string };
+  if (!user.email || user.email_verified !== true) {
+    throw new Error("Google did not confirm this account's email address. WorkLedger cannot connect an unverified account.");
+  }
+  return { name: user.name || "Google user", email: user.email, picture: user.picture };
 }
 
 function money(value: number, currency = "PKR") {
